@@ -145,6 +145,13 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
 
+# React build output
+build/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
 # Astro generated types
 .astro/
 
