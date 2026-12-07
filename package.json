@@ -1,0 +1,7 @@
+{
+  "name": "bookify", "private": true, "type": "module",
+  "workspaces": ["shared", "services/*"],
+  "scripts": {"test": "node --test tests/*.test.js", "start:user": "npm start -w @bookify/user", "start:catalog": "npm start -w @bookify/catalog", "start:notification": "npm start -w @bookify/notification"},
+  "engines": {"node": ">=24"},
+  "devDependencies": {"pg-mem": "^3.0.5", "supertest": "^7.2.2", "@apidevtools/swagger-parser": "^12.1.0"}
+}

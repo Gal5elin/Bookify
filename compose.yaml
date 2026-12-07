@@ -1,0 +1,93 @@
+name: bookify
+
+x-app-environment: &app-environment
+  NODE_ENV: production
+  INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Copy .env.example to .env first}
+  JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (at least 32 bytes)}
+  USER_SERVICE_URL: http://user:3001
+  PROVIDER_SERVICE_URL: ${PROVIDER_SERVICE_URL:-http://provider:3004}
+  BOOKING_SERVICE_URL: ${BOOKING_SERVICE_URL:-http://booking:3006}
+
+x-database: &database
+  image: postgres:17-alpine
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U bookify -d $$POSTGRES_DB"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+  restart: unless-stopped
+
+services:
+  user:
+    build:
+      context: .
+      dockerfile: services/user/Dockerfile
+    environment:
+      <<: *app-environment
+      PORT: 3001
+      DATABASE_URL: postgres://bookify:${POSTGRES_PASSWORD:-bookify_local_password}@users-db:5432/users_db
+    ports: ["127.0.0.1:${USER_HOST_PORT:-3001}:3001"]
+    depends_on:
+      users-db:
+        condition: service_healthy
+
+  catalog:
+    build:
+      context: .
+      dockerfile: services/catalog/Dockerfile
+    environment:
+      <<: *app-environment
+      PORT: 3002
+      DATABASE_URL: postgres://bookify:${POSTGRES_PASSWORD:-bookify_local_password}@catalog-db:5432/catalog_db
+    ports: ["127.0.0.1:3002:3002"]
+    depends_on:
+      catalog-db:
+        condition: service_healthy
+
+  notification:
+    build:
+      context: .
+      dockerfile: services/notification/Dockerfile
+    environment:
+      <<: *app-environment
+      PORT: 3003
+      DATABASE_URL: postgres://bookify:${POSTGRES_PASSWORD:-bookify_local_password}@notifications-db:5432/notifications_db
+    ports: ["127.0.0.1:3003:3003"]
+    depends_on:
+      notifications-db:
+        condition: service_healthy
+
+  users-db:
+    <<: *database
+    environment:
+      POSTGRES_USER: bookify
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bookify_local_password}
+      POSTGRES_DB: users_db
+    volumes:
+      - users-data:/var/lib/postgresql/data
+      - ./services/user/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+  catalog-db:
+    <<: *database
+    environment:
+      POSTGRES_USER: bookify
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bookify_local_password}
+      POSTGRES_DB: catalog_db
+    volumes:
+      - catalog-data:/var/lib/postgresql/data
+      - ./services/catalog/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+  notifications-db:
+    <<: *database
+    environment:
+      POSTGRES_USER: bookify
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bookify_local_password}
+      POSTGRES_DB: notifications_db
+    volumes:
+      - notifications-data:/var/lib/postgresql/data
+      - ./services/notification/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+volumes:
+  users-data:
+  catalog-data:
+  notifications-data:

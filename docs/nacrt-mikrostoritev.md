@@ -143,7 +143,7 @@ Booking dodatno preveri uporabnika v User Service, podatke storitve v Catalog Se
 ## Podatki in skupna pravila
 
 - Osnovni podatki: uporabnik ima ime, e-pošto in zgoščeno geslo; ponudnik `userId`; storitev `providerId`, naziv, ceno in trajanje; termin `serviceId`, `providerId`, začetek, konec in stanje; rezervacija `userId`, `serviceId`, `slotId` in stanje; obvestilo `userId`, `bookingId`, besedilo in prebranost.
-- Prijava vrne naključen žeton seje. V bazi se hrani njegova zgoščena vrednost in čas poteka. Dostop do osebnih podatkov in sprememb preverja uporabnika oziroma lastnika; druge storitve lahko sejo preverijo prek dodatne poti `GET /users/me`.
+- Prijava vrne podpisan JWT z `sub`, `name`, `iat` in `exp`. Storitve si delijo `JWT_SECRET` in preverjajo podpis ter potek. V bazi se hrani zgoščena vrednost žetona in čas poteka seje; dodatni klic `GET /users/me` zagotavlja preverjanje odjave in razveljavitve sej.
 - Vhodni podatki se preverijo: obvezna polja, veljavni ID-ji, pozitivno trajanje in cena, začetek termina pred koncem. Gesla in žetoni se ne vračajo v seznamih ali profilih.
 - Odgovori uporabljajo `200`, `201`, `204`, `400`, `401`, `403`, `404`, `409` in `503` glede na rezultat; napake imajo obliko `{ "error": "Opis napake" }`.
 - Seznami imajo omejitev števila rezultatov. Baze imajo indekse za pogosto iskane ID-je, e-pošta uporabnika pa je enolična.
@@ -152,11 +152,11 @@ Booking dodatno preveri uporabnika v User Service, podatke storitve v Catalog Se
 ## Docker in OpenAPI
 
 - En `compose.yaml` za šest storitev in šest baz; baze niso izpostavljene na gostiteljska vrata.
-- Vsaka storitev ima `Dockerfile`, `.dockerignore`, `package.json`, zaklenjene odvisnosti in `.env.example`.
+- Vsaka storitev ima `Dockerfile`, `Dockerfile.dockerignore`, `package.json` in `.env.example`. Odvisnosti so zaklenjene v skupnem korenskem `package-lock.json`.
 - Slike uporabljajo majhno osnovno sliko Node.js, `npm ci --omit=dev` in uporabnika brez skrbniških pravic.
 - SQL tabele se ob prvem zagonu ustvarijo iz začetnih SQL datotek. Podatki ostanejo v ločenih Docker volumnih.
 - Vsaka storitev izpostavi `GET /health` in svojo dokumentacijo na `GET /openapi.json`.
-- OpenAPI opiše dejanske poti, zahtevana polja, avtentikacijo, odgovore in napake. Pri Express in Koa se dokumentacija vzdržuje skupaj z implementacijo; pri Fastify se uporabi sheme poti in ustrezen OpenAPI vtičnik.
+- OpenAPI opiše dejanske poti, zahtevana polja, avtentikacijo, odgovore in napake. Pri Galovih storitvah nastaja iz istih definicij poti in shem, ki jih uporablja implementacija.
 
 ## Preverjanje zaključka
 
