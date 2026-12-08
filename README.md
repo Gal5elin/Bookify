@@ -6,17 +6,20 @@ Stranka lahko pregleda storitve in proste termine ter ustvari ali odpove rezerva
 
 ## Trenutna implementacija
 
-Implementirane so tri mikrostoritve v Node.js:
+Implementiranih je šest mikrostoritev v Node.js:
 
 | Storitev | Ogrodje | Vrata |
 | --- | --- | --- |
 | User | Express | 3001 |
 | Catalog | Fastify | 3002 |
 | Notification | Koa | 3003 |
+| Provider | Express | 3004 |
+| Availability | Fastify | 3005 |
+| Booking | Koa | 3006 |
 
-Vsaka ima svojo PostgreSQL bazo, Dockerfile, Swagger UI na `/docs` in OpenAPI dokumentacijo na `/openapi.json`. Provider, Availability, Booking in React frontend še niso implementirani.
+Vsaka ima svojo PostgreSQL bazo, Dockerfile, Swagger UI na `/docs` in OpenAPI dokumentacijo na `/openapi.json`. React frontend še ni implementiran.
 
-Prijava vrne JWT z `sub`, `name`, `iat` in `exp`. Vse tri storitve preverjajo JWT; odjava in sprememba gesla razveljavita ustrezne seje.
+Prijava vrne JWT z `sub`, `name`, `iat` in `exp`. Vse storitve preverjajo JWT; odjava in sprememba gesla razveljavita ustrezne seje.
 
 ## Lokalni zagon
 

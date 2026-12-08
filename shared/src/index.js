@@ -99,12 +99,21 @@ export function bearer(headers) {
   if (!match) fail(401, 'JWT bearer token required', 'AUTH_REQUIRED');
   return match[1];
 }
-export async function remote(base, path, config, headers = {}) {
+export async function remote(base, path, config, headers = {}, { method = 'GET', body } = {}) {
   let response;
   try {
-    response = await (config.fetch ?? fetch)(new URL(path, base), { headers: { 'x-internal-key': config.internalKey, ...headers }, signal: AbortSignal.timeout(3000) });
+    response = await (config.fetch ?? fetch)(new URL(path, base), {
+      method, signal: AbortSignal.timeout(3000),
+      headers: { 'x-internal-key': config.internalKey, ...(body ? { 'content-type': 'application/json' } : {}), ...headers },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
   } catch { fail(503, 'Related service unavailable'); }
   if (response.status === 404) fail(404, 'Related record not found');
+  if (response.status === 409) {
+    let result;
+    try { result = await response.json(); } catch { /* Use a generic message below. */ }
+    fail(409, typeof result?.error === 'string' ? result.error : 'Related record conflict');
+  }
   if (response.status === 401 && headers.authorization) {
     let body;
     try { body = await response.json(); } catch { /* Use a safe fallback below. */ }
@@ -132,7 +141,9 @@ export function configFromEnv(port) {
   const { DATABASE_URL, INTERNAL_API_KEY, JWT_SECRET } = process.env;
   if (!DATABASE_URL || !INTERNAL_API_KEY || INTERNAL_API_KEY.length < 24) throw new Error('Set DATABASE_URL and INTERNAL_API_KEY (at least 24 characters)');
   if (!JWT_SECRET || Buffer.byteLength(JWT_SECRET) < 32) throw new Error('Set JWT_SECRET (at least 32 bytes)');
-  return { databaseUrl: DATABASE_URL, internalKey: INTERNAL_API_KEY, jwtSecret: JWT_SECRET, port: Number(process.env.PORT ?? port), userUrl: process.env.USER_SERVICE_URL ?? 'http://user:3001', providerUrl: process.env.PROVIDER_SERVICE_URL ?? 'http://provider:3004', bookingUrl: process.env.BOOKING_SERVICE_URL ?? 'http://booking:3006' };
+  return { databaseUrl: DATABASE_URL, internalKey: INTERNAL_API_KEY, jwtSecret: JWT_SECRET, port: Number(process.env.PORT ?? port), userUrl: process.env.USER_SERVICE_URL ?? 'http://user:3001', providerUrl: process.env.PROVIDER_SERVICE_URL ?? 'http://provider:3004', bookingUrl: process.env.BOOKING_SERVICE_URL ?? 'http://booking:3006',
+    catalogUrl: process.env.CATALOG_SERVICE_URL ?? 'http://catalog:3002', notificationUrl: process.env.NOTIFICATION_SERVICE_URL ?? 'http://notification:3003',
+    availabilityUrl: process.env.AVAILABILITY_SERVICE_URL ?? 'http://availability:3005' };
 }
 export function createPool(config) {
   const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 5, idleTimeoutMillis: 10000, connectionTimeoutMillis: 3000, statement_timeout: 5000 });

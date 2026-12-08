@@ -7,6 +7,9 @@ x-app-environment: &app-environment
   USER_SERVICE_URL: http://user:3001
   PROVIDER_SERVICE_URL: ${PROVIDER_SERVICE_URL:-http://provider:3004}
   BOOKING_SERVICE_URL: ${BOOKING_SERVICE_URL:-http://booking:3006}
+  CATALOG_SERVICE_URL: http://catalog:3002
+  NOTIFICATION_SERVICE_URL: http://notification:3003
+  AVAILABILITY_SERVICE_URL: http://availability:3005
 
 x-database: &database
   image: postgres:17-alpine
@@ -57,6 +60,45 @@ services:
       notifications-db:
         condition: service_healthy
 
+  provider:
+    build:
+      context: .
+      dockerfile: services/provider/Dockerfile
+    environment:
+      <<: *app-environment
+      PORT: 3004
+      DATABASE_URL: postgres://bookify:${POSTGRES_PASSWORD:-bookify_local_password}@providers-db:5432/providers_db
+    ports: ["127.0.0.1:3004:3004"]
+    depends_on:
+      providers-db:
+        condition: service_healthy
+
+  availability:
+    build:
+      context: .
+      dockerfile: services/availability/Dockerfile
+    environment:
+      <<: *app-environment
+      PORT: 3005
+      DATABASE_URL: postgres://bookify:${POSTGRES_PASSWORD:-bookify_local_password}@availability-db:5432/availability_db
+    ports: ["127.0.0.1:3005:3005"]
+    depends_on:
+      availability-db:
+        condition: service_healthy
+
+  booking:
+    build:
+      context: .
+      dockerfile: services/booking/Dockerfile
+    environment:
+      <<: *app-environment
+      PORT: 3006
+      DATABASE_URL: postgres://bookify:${POSTGRES_PASSWORD:-bookify_local_password}@bookings-db:5432/bookings_db
+    ports: ["127.0.0.1:3006:3006"]
+    depends_on:
+      bookings-db:
+        condition: service_healthy
+
   users-db:
     <<: *database
     environment:
@@ -87,7 +129,40 @@ services:
       - notifications-data:/var/lib/postgresql/data
       - ./services/notification/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
 
+  providers-db:
+    <<: *database
+    environment:
+      POSTGRES_USER: bookify
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bookify_local_password}
+      POSTGRES_DB: providers_db
+    volumes:
+      - providers-data:/var/lib/postgresql/data
+      - ./services/provider/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+  availability-db:
+    <<: *database
+    environment:
+      POSTGRES_USER: bookify
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bookify_local_password}
+      POSTGRES_DB: availability_db
+    volumes:
+      - availability-data:/var/lib/postgresql/data
+      - ./services/availability/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
+  bookings-db:
+    <<: *database
+    environment:
+      POSTGRES_USER: bookify
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bookify_local_password}
+      POSTGRES_DB: bookings_db
+    volumes:
+      - bookings-data:/var/lib/postgresql/data
+      - ./services/booking/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
 volumes:
   users-data:
   catalog-data:
   notifications-data:
+  providers-data:
+  availability-data:
+  bookings-data:

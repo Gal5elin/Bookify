@@ -156,7 +156,7 @@ Booking dodatno preveri uporabnika v User Service, podatke storitve v Catalog Se
 - Slike uporabljajo majhno osnovno sliko Node.js, `npm ci --omit=dev` in uporabnika brez skrbniških pravic.
 - SQL tabele se ob prvem zagonu ustvarijo iz začetnih SQL datotek. Podatki ostanejo v ločenih Docker volumnih.
 - Vsaka storitev izpostavi `GET /health` in svojo dokumentacijo na `GET /openapi.json`.
-- OpenAPI opiše dejanske poti, zahtevana polja, avtentikacijo, odgovore in napake. Pri Galovih storitvah nastaja iz istih definicij poti in shem, ki jih uporablja implementacija.
+- OpenAPI opiše dejanske poti, zahtevana polja, avtentikacijo, odgovore in napake. Pri vseh storitvah nastaja iz istih definicij poti in shem, ki jih uporablja implementacija.
 
 ## Preverjanje zaključka
 

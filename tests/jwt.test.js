@@ -6,6 +6,9 @@ import { createToken, verifyToken, actor } from '@bookify/shared';
 import { createApp as userApp } from '../services/user/src/app.js';
 import { createApp as catalogApp } from '../services/catalog/src/app.js';
 import { createApp as notificationApp } from '../services/notification/src/app.js';
+import { createApp as providerApp } from '../services/provider/src/app.js';
+import { createApp as availabilityApp } from '../services/availability/src/app.js';
+import { createApp as bookingApp } from '../services/booking/src/app.js';
 import { database, configuration, ids, jwtSecret } from './helpers.js';
 
 // Sign deliberately malformed payloads to check required claims, not just signatures.
@@ -114,4 +117,20 @@ test('JWT session revocation after logout and password change applies to all thr
   const last = await login('newpassword123');
   assert.notEqual(last.token, next.token);
   await check(last.token, false);
+});
+
+test('Provider, Availability and Booking reject expired and invalid JWTs with machine-readable 401 responses', async t => {
+  const pools = await Promise.all(['provider', 'availability', 'booking'].map(database));
+  const config = configuration();
+  const provider = request(providerApp({ pool: pools[0], config }));
+  const availability = availabilityApp({ pool: pools[1], config });
+  const booking = request(bookingApp({ pool: pools[2], config }).callback());
+  t.after(async () => { await availability.close(); await Promise.all(pools.map(pool => pool.end())); });
+  for (const [token, code] of [[signed(claims, 'wrong-key'), 'INVALID_TOKEN'], [signed({ ...claims, iat: now - 7200, exp: now - 3600 }), 'TOKEN_EXPIRED']]) {
+    const headers = { authorization: `Bearer ${token}` };
+    const a = await provider.post('/providers').set(headers).send({ userId: ids.user, name: 'Neo' });
+    const b = await availability.inject({ method: 'POST', url: '/slots', headers, payload: { serviceId: ids.service, startsAt: new Date(Date.now() + 86400000).toISOString() } });
+    const c = await booking.get(`/bookings?userId=${ids.user}`).set(headers);
+    for (const [status, body] of [[a.status, a.body], [b.statusCode, b.json()], [c.status, c.body]]) { assert.equal(status, 401); assert.equal(body.code, code); }
+  }
 });
