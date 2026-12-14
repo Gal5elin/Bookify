@@ -6,6 +6,8 @@ import addFormats from 'ajv-formats';
 import { verifyToken } from './jwt.js';
 export { createToken, verifyToken } from './jwt.js';
 export { swaggerRoutes } from './swagger.js';
+import { correlation, currentRequest, withRequest, silentLogger } from './logging.js';
+export { createLogger, silentLogger, log, correlation, currentRequest, formatLog, drainLogs, logExchange, logQueue, levels } from './logging.js';
 
 export class HttpError extends Error {
   constructor(status, message, code) { super(message); this.status = status; this.code = code; }
@@ -23,20 +25,38 @@ addFormats(ajv);
 const queryAjv = new Ajv({ coerceTypes: true, useDefaults: true, allErrors: true });
 addFormats(queryAjv);
 
+const paramSchema = (route, name) => route.params?.[name] ?? uuid;
 // The same route definitions drive request validation and OpenAPI documentation.
-export function prepare(routes) {
+// Every call runs with a correlation ID and is logged on arrival and completion.
+export function prepare(routes, logger = silentLogger()) {
   return routes.map(route => {
     const params = [...route.path.matchAll(/:([A-Za-z]+)/g)].map(match => match[1]);
     const validators = {
-      params: ajv.compile(object(Object.fromEntries(params.map(name => [name, uuid])))),
+      params: ajv.compile(object(Object.fromEntries(params.map(name => [name, paramSchema(route, name)])))),
       ...(route.body ? { body: ajv.compile(route.body) } : {}),
       query: queryAjv.compile(route.query ?? object({}, [])),
     };
     return { ...route, async run(input) {
-      for (const [part, validate] of Object.entries(validators)) {
-        if (!validate(input[part])) fail(400, `${part}: ${ajv.errorsText(validate.errors)}`);
-      }
-      return route.handler(input);
+      const correlationId = input.correlationId ?? correlation(input.headers);
+      const url = `http://${input.headers?.host ?? 'localhost'}${input.url ?? route.path}`;
+      return withRequest({ correlationId, url, logger }, async () => {
+        const started = performance.now();
+        const quiet = route.path === '/health';
+        if (!quiet) logger.info(`Klic storitve ${route.method} ${route.path}`);
+        try {
+          for (const [part, validate] of Object.entries(validators)) {
+            if (!validate(input[part])) fail(400, `${part}: ${ajv.errorsText(validate.errors)}`);
+          }
+          const result = await route.handler(input);
+          if (!quiet) logger.info(`Odgovor ${route.status ?? 200} za ${route.method} ${route.path} (${Math.round(performance.now() - started)} ms)`);
+          return result;
+        } catch (error) {
+          const { status, body } = classify(error);
+          const message = `Odgovor ${status} za ${route.method} ${route.path}: ${status >= 500 ? error.message || body.error : body.error}`;
+          status >= 500 ? logger.error(message) : logger.warn(message);
+          throw error;
+        }
+      });
     } };
   });
 }
@@ -44,7 +64,8 @@ export function openapi(title, routes) {
   const paths = {};
   for (const route of routes) {
     const path = route.path.replace(/:([A-Za-z]+)/g, '{$1}');
-    const parameters = [...route.path.matchAll(/:([A-Za-z]+)/g)].map(match => ({ name: match[1], in: 'path', required: true, schema: uuid }));
+    const parameters = [...route.path.matchAll(/:([A-Za-z]+)/g)].map(match => ({ name: match[1], in: 'path', required: true, schema: paramSchema(route, match[1]) }));
+    parameters.push({ name: 'x-correlation-id', in: 'header', required: false, description: 'Optional correlation ID; generated when missing and returned in the response', schema: { type: 'string', pattern: '^[A-Za-z0-9._-]{1,100}$' } });
     for (const [name, schema] of Object.entries(route.query?.properties ?? {})) {
       parameters.push({ name, in: 'query', required: route.query.required.includes(name), schema });
     }
@@ -60,14 +81,18 @@ export function openapi(title, routes) {
   paths['/openapi.json'] = { get: { summary: 'OpenAPI document', security: [], responses: { 200: { description: 'OpenAPI 3.0 document', content: { 'application/json': { schema: { type: 'object' } } } } } } };
   return { openapi: '3.0.3', info: { title, version: '1.0.0' }, paths, components: { securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'JWT from POST /users/login. Paste the token without the Bearer prefix.' }, internalKey: { type: 'apiKey', in: 'header', name: 'x-internal-key' } } } };
 }
-export function errorResponse(error) {
+function classify(error) {
   if (error.code === '23505') return { status: 409, body: { error: 'Record already exists' } };
   if (error.code === '23503') return { status: 409, body: { error: 'Record is still referenced' } };
   const status = error.status ?? error.statusCode;
   if (status >= 400 && status < 500) return { status, body: { error: error.message, ...(status === 401 && error.code ? { code: error.code } : {}) } };
   if (status === 503 || ['ECONNREFUSED', 'ECONNRESET', '57P01', '53300'].includes(error.code)) return { status: 503, body: { error: 'Service temporarily unavailable' } };
-  console.error(error);
   return { status: 500, body: { error: 'Internal server error' } };
+}
+export function errorResponse(error) {
+  const result = classify(error);
+  if (result.status === 500) console.error(error);
+  return result;
 }
 export function found(result) {
   if (!result.rows[0]) fail(404, 'Record not found');
@@ -100,14 +125,21 @@ export function bearer(headers) {
   return match[1];
 }
 export async function remote(base, path, config, headers = {}, { method = 'GET', body } = {}) {
+  const request = currentRequest();
+  const target = new URL(path, base);
   let response;
   try {
-    response = await (config.fetch ?? fetch)(new URL(path, base), {
+    request?.logger.info(`Klic storitve ${method} ${target.href}`);
+    response = await (config.fetch ?? fetch)(target, {
       method, signal: AbortSignal.timeout(3000),
-      headers: { 'x-internal-key': config.internalKey, ...(body ? { 'content-type': 'application/json' } : {}), ...headers },
+      headers: { 'x-internal-key': config.internalKey, ...(request ? { 'x-correlation-id': request.correlationId } : {}), ...(body ? { 'content-type': 'application/json' } : {}), ...headers },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-  } catch { fail(503, 'Related service unavailable'); }
+  } catch (error) {
+    request?.logger.error(`Storitev ${target.origin} ni dosegljiva: ${error.message}`);
+    fail(503, 'Related service unavailable');
+  }
+  if (!response.ok) request?.logger.warn(`Storitev ${target.origin} je vrnila ${response.status} za ${method} ${target.pathname}`);
   if (response.status === 404) fail(404, 'Related record not found');
   if (response.status === 409) {
     let result;
@@ -142,7 +174,7 @@ export function configFromEnv(port) {
   if (!DATABASE_URL || !INTERNAL_API_KEY || INTERNAL_API_KEY.length < 24) throw new Error('Set DATABASE_URL and INTERNAL_API_KEY (at least 24 characters)');
   if (!JWT_SECRET || Buffer.byteLength(JWT_SECRET) < 32) throw new Error('Set JWT_SECRET (at least 32 bytes)');
   return { databaseUrl: DATABASE_URL, internalKey: INTERNAL_API_KEY, jwtSecret: JWT_SECRET, port: Number(process.env.PORT ?? port), userUrl: process.env.USER_SERVICE_URL ?? 'http://user:3001', providerUrl: process.env.PROVIDER_SERVICE_URL ?? 'http://provider:3004', bookingUrl: process.env.BOOKING_SERVICE_URL ?? 'http://booking:3006',
-    catalogUrl: process.env.CATALOG_SERVICE_URL ?? 'http://catalog:3002', notificationUrl: process.env.NOTIFICATION_SERVICE_URL ?? 'http://notification:3003',
+    rabbitUrl: process.env.RABBITMQ_URL, catalogUrl: process.env.CATALOG_SERVICE_URL ?? 'http://catalog:3002', notificationUrl: process.env.NOTIFICATION_SERVICE_URL ?? 'http://notification:3003',
     availabilityUrl: process.env.AVAILABILITY_SERVICE_URL ?? 'http://availability:3005' };
 }
 export function createPool(config) {
@@ -150,13 +182,13 @@ export function createPool(config) {
   pool.on('error', error => console.error('Idle database connection error:', error.message));
   return pool;
 }
-export function shutdown(close, pool) {
+export function shutdown(close, pool, logger) {
   let stopping = false;
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => {
     if (stopping) return;
     stopping = true;
     const timeout = setTimeout(() => process.exit(1), 10000).unref();
-    try { await close(); await pool.end(); clearTimeout(timeout); process.exitCode = 0; }
+    try { await close(); await pool.end(); await logger?.close(); clearTimeout(timeout); process.exitCode = 0; }
     catch (error) { console.error(error); process.exitCode = 1; }
   });
 }
