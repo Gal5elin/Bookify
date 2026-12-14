@@ -43,3 +43,9 @@ Povzetek prvotnih poti iz [idejne zasnove](Bookify.pdf). Razširjeni seznam oper
 - `GET /bookings/{id}`
 - `GET /bookings?userId={id}`
 - `PATCH /bookings/{id}/cancel`
+
+## Logging Service
+
+- `POST /logs`
+- `GET /logs/{datumOd}/{datumDo}`
+- `DELETE /logs`

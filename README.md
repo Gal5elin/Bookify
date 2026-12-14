@@ -6,7 +6,7 @@ Stranka lahko pregleda storitve in proste termine ter ustvari ali odpove rezerva
 
 ## Trenutna implementacija
 
-Implementiranih je šest mikrostoritev v Node.js:
+Implementiranih je sedem mikrostoritev v Node.js:
 
 | Storitev | Ogrodje | Vrata |
 | --- | --- | --- |
@@ -16,8 +16,9 @@ Implementiranih je šest mikrostoritev v Node.js:
 | Provider | Express | 3004 |
 | Availability | Fastify | 3005 |
 | Booking | Koa | 3006 |
+| Logging | Express | 3007 |
 
-Vsaka ima svojo PostgreSQL bazo, Dockerfile, Swagger UI na `/docs` in OpenAPI dokumentacijo na `/openapi.json`. React frontend še ni implementiran.
+Vsaka ima svojo PostgreSQL bazo, Dockerfile, Swagger UI na `/docs` in OpenAPI dokumentacijo na `/openapi.json`. Vse storitve beležijo klice s correlation ID-jem in loge pošiljajo v RabbitMQ (`http://localhost:15672`), od koder jih Logging prenese v svojo bazo. React frontend še ni implementiran.
 
 Prijava vrne JWT z `sub`, `name`, `iat` in `exp`. Vse storitve preverjajo JWT; odjava in sprememba gesla razveljavita ustrezne seje.
 
@@ -41,6 +42,7 @@ Podrobnosti so v [navodilih za razvoj in zagon](docs/razvoj.md).
 
 - [Načrt razvoja mikrostoritev – naloga 2](docs/nacrt-mikrostoritev.md)
 - [Razvoj, zagon in povezovanje storitev](docs/razvoj.md)
+- [Beleženje in RabbitMQ – naloga 3](docs/belezenje.md)
 - [Arhitektura in mikrostoritve](docs/arhitektura.md)
 - [Predvideni API klici](docs/api.md)
 - [Izvirna idejna zasnova (PDF)](docs/Bookify.pdf)

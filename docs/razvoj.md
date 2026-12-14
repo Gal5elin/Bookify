@@ -1,6 +1,6 @@
 # Razvoj in zagon
 
-Implementirane so storitve User (Express), Catalog (Fastify), Notification (Koa), Provider (Express), Availability (Fastify) in Booking (Koa). Vsaka uporablja svojo PostgreSQL bazo. Vse teče lokalno; oblačne storitve niso potrebne.
+Implementirane so storitve User (Express), Catalog (Fastify), Notification (Koa), Provider (Express), Availability (Fastify), Booking (Koa) in Logging (Express). Vsaka uporablja svojo PostgreSQL bazo. Loge pošiljajo v RabbitMQ; podrobnosti so v [beleženju](belezenje.md). Vse teče lokalno; oblačne storitve niso potrebne.
 
 ## Docker
 
@@ -21,6 +21,8 @@ Compose uporablja korenski `.env`. Datoteke `.env.example` pri posameznih storit
 | Provider | `http://localhost:3004` | `http://localhost:3004/openapi.json` |
 | Availability | `http://localhost:3005` | `http://localhost:3005/openapi.json` |
 | Booking | `http://localhost:3006` | `http://localhost:3006/openapi.json` |
+| Logging | `http://localhost:3007` | `http://localhost:3007/openapi.json` |
+| RabbitMQ | `amqp://localhost:5672` | `http://localhost:15672` (upravljalni vmesnik) |
 
 Vsaka ima tudi `/health`, ki preveri povezavo do svoje baze. Baze nimajo javnih vrat in hranijo podatke v ločenih Docker volumnih. SQL datoteke `services/*/init.sql` se izvedejo ob prvi inicializaciji prazne baze.
 
@@ -94,7 +96,7 @@ Za notranje klice storitve uporabljajo glavo `x-internal-key` z vrednostjo `INTE
 
 ## Povezave med storitvami
 
-Naslovi drugih storitev se nastavijo z `USER_SERVICE_URL`, `CATALOG_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `PROVIDER_SERVICE_URL`, `AVAILABILITY_SERVICE_URL` in `BOOKING_SERVICE_URL`; Compose uporablja imena storitev v svojem omrežju. Notranji klici pošljejo `x-internal-key` in imajo časovno omejitev 3 s. Neobstoječ povezan zapis vrne `404`, nedostopna storitev `503`.
+Naslovi drugih storitev se nastavijo z `USER_SERVICE_URL`, `CATALOG_SERVICE_URL`, `NOTIFICATION_SERVICE_URL`, `PROVIDER_SERVICE_URL`, `AVAILABILITY_SERVICE_URL` in `BOOKING_SERVICE_URL`; Compose uporablja imena storitev v svojem omrežju. Notranji klici pošljejo `x-internal-key` in `x-correlation-id` ter imajo časovno omejitev 3 s. Neobstoječ povezan zapis vrne `404`, nedostopna storitev `503`.
 
 | Klicatelj | Klic | Namen |
 | --- | --- | --- |
@@ -131,9 +133,9 @@ Testi preverijo vse načrtovane operacije, prijavo, lastništvo, validacijo, ned
 
 ## Struktura
 
-- `services/*`: šest aplikacij, Dockerfile in začetne SQL tabele.
-- `shared`: skupna validacija, napake, avtentikacija, HTTP klici in sestavljanje OpenAPI iz definicij poti.
-- `compose.yaml`: šest aplikacij in šest ločenih baz.
+- `services/*`: sedem aplikacij, Dockerfile in začetne SQL tabele.
+- `shared`: skupna validacija, napake, avtentikacija, HTTP klici, beleženje (`logging.js`) in sestavljanje OpenAPI iz definicij poti.
+- `compose.yaml`: sedem aplikacij, sedem ločenih baz in RabbitMQ.
 - `tests`: avtomatski testi brez Dockerja.
 
 Odvisnosti upravljamo iz korena projekta z npm workspaces in enim `package-lock.json`. Vsaka Docker slika namesti samo odvisnosti svoje storitve in skupnega paketa.
