@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import { swaggerRoutes } from '@bookify/shared';
 import { randomUUID } from 'node:crypto';
-import { prepare, openapi, object, text, uuid, array, listQuery, fail, found, actor, own, remote, healthRoute, errorResponse } from '@bookify/shared';
+import { prepare, openapi, object, text, uuid, array, listQuery, fail, found, actor, own, remote, healthRoute, errorResponse, correlation, silentLogger } from '@bookify/shared';
 
 const price = { type: 'number', minimum: 0.01, maximum: 1000000, multipleOf: 0.01 };
 const duration = { type: 'integer', minimum: 1, maximum: 1440 };
@@ -10,7 +10,7 @@ const fields = { providerId: uuid, name: text, price, duration, imageUrl };
 const serviceSchema = object({ id: uuid, ...fields, createdAt: { type: 'string' } });
 const columns = 'id, provider_id AS "providerId", name, price::double precision AS price, duration, image_url AS "imageUrl", created_at AS "createdAt"';
 
-export function createApp({ pool, config }) {
+export function createApp({ pool, config, logger = silentLogger('bookify-catalog') }) {
   const app = Fastify({ bodyLimit: 32768, ajv: { customOptions: { removeAdditional: false, coerceTypes: false, multipleOfPrecision: 8 } } });
   async function provider(id, user) {
     const result = await remote(config.providerUrl, `/providers/${id}`, config);
@@ -63,14 +63,16 @@ export function createApp({ pool, config }) {
       async handler({ headers, params }) { await existing(params.id, headers); found(await pool.query('DELETE FROM services WHERE id=$1 RETURNING id', [params.id])); } },
     { method: 'DELETE', path: '/services/:id/image', access: 'user', summary: 'Remove own service image URL', status: 204,
       async handler({ headers, params }) { await existing(params.id, headers); found(await pool.query('UPDATE services SET image_url=NULL WHERE id=$1 RETURNING id', [params.id])); } },
-  ]);
+  ], logger);
   const document = openapi('Bookify Catalog Service', routes);
   app.get('/openapi.json', async () => document);
   for (const asset of swaggerRoutes) app.get(asset.path, (req, reply) => reply.type(asset.type).send(asset.body));
   for (const route of routes) {
     // Native Fastify validation uses the same body schemas as OpenAPI.
     app.route({ method: route.method, url: route.path, schema: route.body ? { body: route.body } : {}, async handler(req, reply) {
-      const result = await route.run({ body: req.body, params: req.params, query: { ...req.query }, headers: req.headers });
+      const correlationId = correlation(req.headers);
+      reply.header('x-correlation-id', correlationId);
+      const result = await route.run({ body: req.body, params: req.params, query: { ...req.query }, headers: req.headers, correlationId, url: req.url });
       reply.code(route.status ?? 200);
       return route.status === 204 ? reply.send() : result;
     } });

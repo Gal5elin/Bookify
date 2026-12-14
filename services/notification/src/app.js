@@ -3,13 +3,13 @@ import { swaggerRoutes } from '@bookify/shared';
 import Router from '@koa/router';
 import { bodyParser } from '@koa/bodyparser';
 import { randomUUID } from 'node:crypto';
-import { prepare, openapi, object, text, uuid, boolean, array, listQuery, fail, found, actor, own, remote, healthRoute, errorResponse } from '@bookify/shared';
+import { prepare, openapi, object, text, uuid, boolean, array, listQuery, fail, found, actor, own, remote, healthRoute, errorResponse, correlation, silentLogger } from '@bookify/shared';
 
 const notificationSchema = object({ id: uuid, userId: uuid, bookingId: uuid, message: { ...text, maxLength: 2000 }, read: boolean, createdAt: { type: 'string' } });
 const settingsSchema = object({ userId: uuid, enabled: boolean });
 const columns = 'id, user_id AS "userId", booking_id AS "bookingId", message, is_read AS "read", created_at AS "createdAt"';
 
-export function createApp({ pool, config }) {
+export function createApp({ pool, config, logger = silentLogger('bookify-notification') }) {
   const app = new Koa();
   const router = new Router();
   app.use(async (ctx, next) => {
@@ -69,12 +69,14 @@ export function createApp({ pool, config }) {
         own(await actor(headers, config, 'user'), params.userId);
         found(await pool.query('DELETE FROM notification_settings WHERE user_id=$1 RETURNING user_id', [params.userId]));
       } },
-  ]);
+  ], logger);
   const document = openapi('Bookify Notification Service', routes);
   router.get('/openapi.json', ctx => { ctx.body = document; });
   for (const asset of swaggerRoutes) router.get(asset.path, ctx => { ctx.type = asset.type; ctx.body = asset.body; });
   for (const route of routes) router[route.method.toLowerCase()](route.path, async ctx => {
-    const result = await route.run({ body: ctx.request.body, params: ctx.params, query: { ...ctx.query }, headers: ctx.headers });
+    const correlationId = correlation(ctx.headers);
+    ctx.set('x-correlation-id', correlationId);
+    const result = await route.run({ body: ctx.request.body, params: ctx.params, query: { ...ctx.query }, headers: ctx.headers, correlationId, url: ctx.originalUrl });
     ctx.status = route.status ?? 200;
     if (route.status !== 204) ctx.body = result;
   });

@@ -1,14 +1,14 @@
 import Fastify from 'fastify';
 import { swaggerRoutes } from '@bookify/shared';
 import { randomUUID } from 'node:crypto';
-import { prepare, openapi, object, uuid, array, listQuery, fail, found, actor, own, remote, healthRoute, errorResponse } from '@bookify/shared';
+import { prepare, openapi, object, uuid, array, listQuery, fail, found, actor, own, remote, healthRoute, errorResponse, correlation, silentLogger } from '@bookify/shared';
 
 const time = { type: 'string', format: 'date-time' };
 const status = { type: 'string', enum: ['free', 'blocked', 'reserved'] };
 const slotSchema = object({ id: uuid, serviceId: uuid, providerId: uuid, startsAt: time, endsAt: time, status, bookingId: { ...uuid, nullable: true }, createdAt: { type: 'string' } });
 const columns = 'id, service_id AS "serviceId", provider_id AS "providerId", starts_at AS "startsAt", ends_at AS "endsAt", status, booking_id AS "bookingId", created_at AS "createdAt"';
 
-export function createApp({ pool, config }) {
+export function createApp({ pool, config, logger = silentLogger('bookify-availability') }) {
   const app = Fastify({ bodyLimit: 32768, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
   async function service(id) {
     const result = await remote(config.catalogUrl, `/services/${id}`, config);
@@ -103,14 +103,16 @@ export function createApp({ pool, config }) {
     { method: 'DELETE', path: '/slots/:id/reservation', access: 'internal', summary: 'Release slot reserved by the given booking (internal only)', status: 204,
       query: object({ bookingId: uuid }),
       async handler({ headers, params, query }) { await actor(headers, config, 'internal'); await release({ params, body: query }); } },
-  ]);
+  ], logger);
   const document = openapi('Bookify Availability Service', routes);
   app.get('/openapi.json', async () => document);
   for (const asset of swaggerRoutes) app.get(asset.path, (req, reply) => reply.type(asset.type).send(asset.body));
   for (const route of routes) {
     // Native Fastify validation uses the same body schemas as OpenAPI.
     app.route({ method: route.method, url: route.path, schema: route.body ? { body: route.body } : {}, async handler(req, reply) {
-      const result = await route.run({ body: req.body, params: req.params, query: { ...req.query }, headers: req.headers });
+      const correlationId = correlation(req.headers);
+      reply.header('x-correlation-id', correlationId);
+      const result = await route.run({ body: req.body, params: req.params, query: { ...req.query }, headers: req.headers, correlationId, url: req.url });
       reply.code(route.status ?? 200);
       return route.status === 204 ? reply.send() : result;
     } });

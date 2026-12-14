@@ -1,7 +1,7 @@
 import express from 'express';
 import { swaggerRoutes } from '@bookify/shared';
 import { randomUUID } from 'node:crypto';
-import { prepare, openapi, object, text, uuid, array, listQuery, fail, found, actor, own, remote, healthRoute, errorResponse } from '@bookify/shared';
+import { prepare, openapi, object, text, uuid, array, listQuery, fail, found, actor, own, remote, healthRoute, errorResponse, correlation, silentLogger } from '@bookify/shared';
 
 const description = { type: 'string', maxLength: 2000, nullable: true };
 const fields = { name: text, description };
@@ -13,7 +13,7 @@ const detailSchema = object({ ...providerSchema.properties, contacts: array(cont
 const columns = 'id, user_id AS "userId", name, description, created_at AS "createdAt"';
 const contactColumns = 'id, provider_id AS "providerId", type, value';
 
-export function createApp({ pool, config }) {
+export function createApp({ pool, config, logger = silentLogger('bookify-provider') }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '32kb' }));
@@ -80,12 +80,14 @@ export function createApp({ pool, config }) {
         await existing(params.id, headers);
         found(await pool.query('DELETE FROM provider_contacts WHERE id = $1 AND provider_id = $2 RETURNING id', [params.contactId, params.id]));
       } },
-  ]);
+  ], logger);
   const document = openapi('Bookify Provider Service', routes);
   app.get('/openapi.json', (req, res) => res.json(document));
   for (const asset of swaggerRoutes) app.get(asset.path, (req, res) => res.type(asset.type).send(asset.body));
   for (const route of routes) app[route.method.toLowerCase()](route.path, async (req, res) => {
-    const result = await route.run({ body: req.body, params: req.params, query: { ...req.query }, headers: req.headers });
+    const correlationId = correlation(req.headers);
+    res.set('x-correlation-id', correlationId);
+    const result = await route.run({ body: req.body, params: req.params, query: { ...req.query }, headers: req.headers, correlationId, url: req.originalUrl });
     res.status(route.status ?? 200);
     if (route.status === 204) res.end(); else res.json(result);
   });

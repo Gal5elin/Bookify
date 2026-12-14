@@ -3,7 +3,7 @@ import { swaggerRoutes } from '@bookify/shared';
 import Router from '@koa/router';
 import { bodyParser } from '@koa/bodyparser';
 import { randomUUID } from 'node:crypto';
-import { prepare, openapi, object, uuid, array, listQuery, fail, found, actor, own, remote, healthRoute, errorResponse } from '@bookify/shared';
+import { prepare, openapi, object, uuid, array, listQuery, fail, found, actor, own, remote, healthRoute, errorResponse, correlation, silentLogger, log } from '@bookify/shared';
 
 const note = { type: 'string', minLength: 1, maxLength: 2000 };
 const bookingSchema = object({
@@ -15,7 +15,7 @@ const notificationSchema = object({ id: uuid, userId: uuid, bookingId: uuid, mes
 const columns = 'id, user_id AS "userId", service_id AS "serviceId", slot_id AS "slotId", status, note, notification_status AS "notificationStatus", created_at AS "createdAt"';
 const messages = { confirmed: 'Rezervacija je potrjena.', cancelled: 'Rezervacija je odpovedana.' };
 
-export function createApp({ pool, config }) {
+export function createApp({ pool, config, logger = silentLogger('bookify-booking') }) {
   const app = new Koa();
   const router = new Router();
   app.use(async (ctx, next) => {
@@ -36,12 +36,13 @@ export function createApp({ pool, config }) {
     try {
       await remote(config.availabilityUrl, `${slotPath(item)}/reserve`, config, {}, { method: 'POST', body: { bookingId: item.id } });
     } catch (error) {
-      if (error.status === 409) { await update(item.id, "status = 'failed'"); throw error; }
+      if (error.status === 409) { log.warn(`Termin ${item.slotId} je že zaseden; rezervacija ${item.id} ni uspela`); await update(item.id, "status = 'failed'"); throw error; }
       // The request may have reached Availability; check the slot before reporting failure.
       let slot;
       try { slot = await remote(config.availabilityUrl, slotPath(item), config); } catch { throw error; }
       if (slot?.bookingId !== item.id) throw error;
     }
+    log.info(`Rezervacija ${item.id} je potrjena za termin ${item.slotId}`);
     return update(item.id, "status = 'confirmed'");
   }
   // Booking stays valid when Notification is unavailable; the outcome is stored for a manual retry.
@@ -51,6 +52,7 @@ export function createApp({ pool, config }) {
       await update(item.id, "notification_status = 'sent'");
       return result;
     } catch (error) {
+      log.warn(`Obvestila za rezervacijo ${item.id} ni bilo mogoče poslati (${error.status ?? 'neznana napaka'})`);
       await update(item.id, 'notification_status = $1', [error.status === 409 ? 'disabled' : 'failed']);
       if (strict) throw error;
     }
@@ -65,6 +67,7 @@ export function createApp({ pool, config }) {
       if (![404, 409].includes(error.status)) throw error;
     }
     const cancelled = await update(item.id, "status = 'cancelled'");
+    log.info(`Rezervacija ${item.id} je odpovedana`);
     if (item.status === 'confirmed') await notify(cancelled);
     return found(await pool.query(`SELECT ${columns} FROM bookings WHERE id = $1`, [item.id]));
   }
@@ -120,12 +123,14 @@ export function createApp({ pool, config }) {
       } },
     { method: 'DELETE', path: '/bookings/:id/note', access: 'user', summary: 'Remove note from own booking', status: 204,
       async handler({ headers, params }) { await booking(params.id, headers, 'user'); await update(params.id, 'note = NULL'); } },
-  ]);
+  ], logger);
   const document = openapi('Bookify Booking Service', routes);
   router.get('/openapi.json', ctx => { ctx.body = document; });
   for (const asset of swaggerRoutes) router.get(asset.path, ctx => { ctx.type = asset.type; ctx.body = asset.body; });
   for (const route of routes) router[route.method.toLowerCase()](route.path, async ctx => {
-    const result = await route.run({ body: ctx.request.body, params: ctx.params, query: { ...ctx.query }, headers: ctx.headers });
+    const correlationId = correlation(ctx.headers);
+    ctx.set('x-correlation-id', correlationId);
+    const result = await route.run({ body: ctx.request.body, params: ctx.params, query: { ...ctx.query }, headers: ctx.headers, correlationId, url: ctx.originalUrl });
     ctx.status = route.status ?? 200;
     if (route.status !== 204) ctx.body = result;
   });
