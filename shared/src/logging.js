@@ -72,7 +72,7 @@ export function createLogger(service, { url, stdout = true, bufferLimit = 1000, 
   function write(level, message, extra = {}) {
     const request = currentRequest();
     const entry = {
-      timestamp: new Date().toISOString(), level, url: extra.url ?? request?.url ?? null,
+      id: randomUUID(), timestamp: new Date().toISOString(), level, url: extra.url ?? request?.url ?? null,
       correlationId: extra.correlationId ?? request?.correlationId ?? null, service, message,
     };
     if (stdout) (level === 'ERROR' ? console.error : console.log)(formatLog(entry));

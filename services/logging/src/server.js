@@ -1,0 +1,10 @@
+import { createApp } from './app.js';
+import { configFromEnv, createPool, createLogger, shutdown } from '@bookify/shared';
+const config = configFromEnv(3007);
+if (!config.rabbitUrl) throw new Error('Set RABBITMQ_URL');
+const pool = createPool(config);
+const logger = createLogger('bookify-logging', { url: config.rabbitUrl });
+logger.connect();
+const app = createApp({ pool, config, logger });
+const server = app.listen(config.port, '0.0.0.0', () => console.log(`Logging Service listening on ${config.port}`));
+shutdown(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())), pool, logger);

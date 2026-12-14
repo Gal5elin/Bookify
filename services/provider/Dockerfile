@@ -8,6 +8,7 @@ COPY services/notification/package.json ./services/notification/package.json
 COPY services/provider/package.json ./services/provider/package.json
 COPY services/availability/package.json ./services/availability/package.json
 COPY services/booking/package.json ./services/booking/package.json
+COPY services/logging/package.json ./services/logging/package.json
 RUN npm ci --omit=dev --workspace=@bookify/provider --ignore-scripts && npm cache clean --force
 COPY shared/src ./shared/src
 COPY services/provider/src ./services/provider/src

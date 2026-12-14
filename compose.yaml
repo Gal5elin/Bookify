@@ -128,6 +128,20 @@ services:
         condition: service_healthy
       <<: *rabbitmq-dependency
 
+  logging:
+    build:
+      context: .
+      dockerfile: services/logging/Dockerfile
+    environment:
+      <<: *app-environment
+      PORT: 3007
+      DATABASE_URL: postgres://bookify:${POSTGRES_PASSWORD:-bookify_local_password}@logs-db:5432/logs_db
+    ports: ["127.0.0.1:3007:3007"]
+    depends_on:
+      logs-db:
+        condition: service_healthy
+      <<: *rabbitmq-dependency
+
   users-db:
     <<: *database
     environment:
@@ -188,8 +202,19 @@ services:
       - bookings-data:/var/lib/postgresql/data
       - ./services/booking/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
 
+  logs-db:
+    <<: *database
+    environment:
+      POSTGRES_USER: bookify
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bookify_local_password}
+      POSTGRES_DB: logs_db
+    volumes:
+      - logs-data:/var/lib/postgresql/data
+      - ./services/logging/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+
 volumes:
   rabbitmq-data:
+  logs-data:
   users-data:
   catalog-data:
   notifications-data:
